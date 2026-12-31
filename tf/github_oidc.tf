@@ -39,8 +39,3 @@ resource "google_project_iam_member" "github_direct_storage_admin" {
   role    = "roles/storage.admin"
   member  = local.github_repository_principal
 }
-
-output "workload_identity_provider" {
-  value       = google_iam_workload_identity_pool_provider.github_provider.name
-  description = "The full identifier of the Workload Identity Provider for GitHub Actions"
-}

@@ -1,4 +1,4 @@
-# GitHub Actions OIDC federation for the CI roles (gmo-media/tofu-actions `aws-oidc` mode).
+# GitHub Actions OIDC federation for the roles that .github/workflows/tf.yaml assumes.
 # Created once by a local admin apply — CI cannot assume these roles until they exist.
 
 resource "aws_iam_openid_connect_provider" "github_actions" {
@@ -42,8 +42,8 @@ resource "aws_iam_role_policy_attachment" "tofu_plan_readonly" {
   policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
 }
 
-# `terraform plan` acquires the state lock (the tofu-actions plan step runs with
-# -lock-timeout, not -lock=false), so this read-only role also needs write access
+# `terraform plan` acquires the state lock (the workflow does not
+# use -lock=false), so this read-only role also needs write access
 # to the S3 lock object. Without it, every CI plan fails with AccessDenied.
 resource "aws_iam_role_policy" "tofu_plan_lock" {
   name = "tfstate-lock"
@@ -99,13 +99,4 @@ resource "aws_iam_role_policy_attachment" "tofu_apply_poweruser" {
 resource "aws_iam_role_policy_attachment" "tofu_apply_iam" {
   role       = aws_iam_role.tofu_apply.name
   policy_arn = "arn:aws:iam::aws:policy/IAMFullAccess"
-}
-
-# ARNs to paste into .github/tofu-actions-config.js after the bootstrap apply.
-output "tofu_plan_role_arn" {
-  value = aws_iam_role.tofu_plan.arn
-}
-
-output "tofu_apply_role_arn" {
-  value = aws_iam_role.tofu_apply.arn
 }
