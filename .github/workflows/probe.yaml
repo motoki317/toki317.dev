@@ -1,0 +1,33 @@
+name: Probe
+on:
+  push:
+    branches: [gcp-probe]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          project_id: hobby-256508
+          workload_identity_provider: projects/905974313870/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+      - run: |
+          t=$(gcloud auth print-access-token)
+          test_() { curl -sS -H "Authorization: Bearer $t" "$@" | jq -c '.permissions // .error.message // .'; }
+          echo "--- project"
+          test_ -X POST -H 'Content-Type: application/json' https://cloudresourcemanager.googleapis.com/v1/projects/hobby-256508:testIamPermissions \
+            -d '{"permissions":["resourcemanager.projects.get","resourcemanager.projects.getIamPolicy","resourcemanager.projects.setIamPolicy","iam.workloadIdentityPools.get","iam.workloadIdentityPools.update","iam.workloadIdentityPoolProviders.get","iam.workloadIdentityPoolProviders.update","storage.buckets.create","storage.buckets.delete","storage.objects.create","compute.instances.create"]}'
+          for b in toki317-dev-tfstate toki317-backup; do
+            echo "--- $b"
+            q=$(printf '&permissions=%s' storage.buckets.get storage.buckets.update storage.buckets.getIamPolicy storage.buckets.setIamPolicy storage.objects.list storage.objects.get storage.objects.create storage.objects.delete)
+            test_ "https://storage.googleapis.com/storage/v1/b/$b/iam/testPermissions?${q#&}"
+          done
+          echo "--- roles"
+          for r in viewer editor browser iam.workloadIdentityPoolViewer storage.bucketViewer storage.objectUser storage.objectViewer storage.admin; do
+            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -xE 'resourcemanager.projects.[gs]etIamPolicy|iam.workloadIdentityPool(s|Providers).(get|update)|storage.(buckets|objects).(get|list|getIamPolicy|setIamPolicy|create|delete|update)' | tr '\n' ' ')"
+          done
+          echo "--- bindings"
+          gcloud projects get-iam-policy hobby-256508 --flatten='bindings[].members' --filter='bindings.members:principal*' --format='value(bindings.role,bindings.members)'
+          gcloud storage buckets get-iam-policy gs://toki317-dev-tfstate --format='value(bindings.role)'
