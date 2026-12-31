@@ -25,18 +25,13 @@ jobs:
             test_ "https://storage.googleapis.com/storage/v1/b/$b/iam/testPermissions?${q#&}"
           done
           echo "--- roles"
-          for r in viewer editor browser iam.workloadIdentityPoolViewer; do
-            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -E 'workloadIdentityPool(s|Providers).(get|list|update)$' | tr '\n' ' ')"
+          for r in iam.securityReviewer; do
+            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -E '^storage.(buckets|objects)|resourcemanager.projects.g|workloadIdentityPool(s|Providers).(get|list|update)$' | tr '\n' ' ')"
           done
-          echo "--- sub"
-          curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value | split(".")[1] | gsub("-";"+") | gsub("_";"/") | . + "==="[0:((4 - length % 4) % 4)] | @base64d | fromjson | .sub'
-          echo "--- compute"
-          for k in instances disks snapshots images addresses forwarding-rules firewall-rules routers machine-images instance-templates resource-policies; do
-            echo "## $k"
-            gcloud compute $k list --format='json' 2>&1 | jq -c '.[] | {name, zone: (.zone // .region // "" | split("/") | last), sizeGb, diskSizeGb, storageBytes, type: (.type // "" | split("/") | last), status, users, created: .creationTimestamp}' || true
-          done
-          echo "--- services"
-          gcloud services list --enabled --format='value(config.name)' | tr '\n' ' '
-          echo "--- buckets"
-          gcloud storage buckets list --format='value(name,location,creation_time)'
+          echo "--- owners (masked)"
+          gcloud projects get-iam-policy hobby-256508 --format=json | jq -c '.bindings[] | select(.role|test("owner|roles/admin|storage|editor|ecurity")) | {role, members: [.members[]|sub("^(?<t>user|serviceAccount):(?<a>.).*@(?<d>.*)$"; "\(.t):\(.a)***@\(.d)")]}'
+          gcloud storage buckets get-iam-policy gs://toki317-dev-tfstate --format=json | jq -c '.bindings[] | {role, members: [.members[]|sub("^(?<t>user|serviceAccount):(?<a>.).*@(?<d>.*)$"; "\(.t):\(.a)***@\(.d)")]}'
+          gcloud storage ls -r 'gs://toki317-dev-tfstate/**'
+          echo "--- firewall"
+          gcloud compute firewall-rules list --format='value(name,direction,sourceRanges.list(),targetTags.list())'
           echo "--- end"
