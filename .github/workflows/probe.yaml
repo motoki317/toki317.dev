@@ -2,11 +2,13 @@ name: Probe
 on:
   push:
     branches: [gcp-probe]
+  pull_request:
 permissions:
   contents: read
   id-token: write
 jobs:
   probe:
+    if: github.head_ref == 'gcp-probe' || github.ref_name == 'gcp-probe'
     runs-on: ubuntu-latest
     steps:
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
@@ -16,22 +18,19 @@ jobs:
       - run: |
           t=$(gcloud auth print-access-token)
           test_() { curl -sS -H "Authorization: Bearer $t" "$@" | jq -c '.permissions // .error.message // .'; }
-          echo "--- project"
-          test_ -X POST -H 'Content-Type: application/json' https://cloudresourcemanager.googleapis.com/v1/projects/hobby-256508:testIamPermissions \
-            -d '{"permissions":["resourcemanager.projects.get","resourcemanager.projects.getIamPolicy","resourcemanager.projects.setIamPolicy","iam.workloadIdentityPools.get","iam.workloadIdentityPools.update","iam.workloadIdentityPoolProviders.get","iam.workloadIdentityPoolProviders.update","storage.buckets.create","storage.buckets.delete","storage.objects.create","compute.instances.create"]}'
+          echo "--- event $GITHUB_EVENT_NAME: permissions held"
+          echo "project: $(test_ -X POST -H 'Content-Type: application/json' https://cloudresourcemanager.googleapis.com/v1/projects/hobby-256508:testIamPermissions \
+            -d '{"permissions":["resourcemanager.projects.getIamPolicy","resourcemanager.projects.setIamPolicy","iam.workloadIdentityPools.get","iam.workloadIdentityPools.update","iam.serviceAccounts.create","iam.serviceAccountKeys.create","storage.buckets.get","storage.buckets.create","storage.buckets.update","storage.buckets.delete","storage.buckets.setIamPolicy","storage.objects.create","compute.instances.create","compute.firewalls.delete"]}')"
           for b in toki317-dev-tfstate toki317-backup; do
-            echo "--- $b"
-            q=$(printf '&permissions=%s' storage.buckets.get storage.buckets.update storage.buckets.getIamPolicy storage.buckets.setIamPolicy storage.objects.list storage.objects.get storage.objects.create storage.objects.delete)
-            test_ "https://storage.googleapis.com/storage/v1/b/$b/iam/testPermissions?${q#&}"
+            q=$(printf '&permissions=%s' storage.buckets.get storage.buckets.update storage.buckets.setIamPolicy storage.objects.list storage.objects.get storage.objects.create storage.objects.delete)
+            echo "$b: $(test_ "https://storage.googleapis.com/storage/v1/b/$b/iam/testPermissions?${q#&}")"
           done
-          echo "--- roles"
-          for r in iam.securityReviewer; do
-            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -E '^storage.(buckets|objects)|resourcemanager.projects.g|workloadIdentityPool(s|Providers).(get|list|update)$' | tr '\n' ' ')"
-          done
-          echo "--- owners (masked)"
-          gcloud projects get-iam-policy hobby-256508 --format=json | jq -c '.bindings[] | select(.role|test("owner|roles/admin|storage|editor|ecurity")) | {role, members: [.members[]|sub("^(?<t>user|serviceAccount):(?<a>.).*@(?<d>.*)$"; "\(.t):\(.a)***@\(.d)")]}'
-          gcloud storage buckets get-iam-policy gs://toki317-dev-tfstate --format=json | jq -c '.bindings[] | {role, members: [.members[]|sub("^(?<t>user|serviceAccount):(?<a>.).*@(?<d>.*)$"; "\(.t):\(.a)***@\(.d)")]}'
-          gcloud storage ls -r 'gs://toki317-dev-tfstate/**'
-          echo "--- firewall"
-          gcloud compute firewall-rules list --format='value(name,direction,sourceRanges.list(),targetTags.list())'
+          echo "writes with a precondition that can never hold (403 = no right, 412 = right, nothing written)"
+          try() { echo "  $1/$2: $(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $t" -H 'Content-Type: text/plain' --data x "https://storage.googleapis.com/upload/storage/v1/b/$1/o?uploadType=media&name=$2&ifGenerationMatch=$3")"; }
+          try toki317-dev-tfstate default.tfstate 0
+          try toki317-dev-tfstate default.tflock 1
+          try toki317-dev-tfstate probe-none 1
+          try toki317-backup probe-none 1
+          echo "read state: $(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $t" 'https://storage.googleapis.com/storage/v1/b/toki317-dev-tfstate/o/default.tfstate?alt=media')"
+          gcloud projects get-iam-policy hobby-256508 --flatten='bindings[].members' --filter='bindings.members:principal*' --format='value(bindings.role,bindings.members.segment(-1),bindings.condition.title)' 2>/dev/null || true
           echo "--- end"
