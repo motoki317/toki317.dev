@@ -12,3 +12,5 @@ evictionHard:
   nodefs.available: "5Gi"
   nodefs.inodesFree: "5%"
   imagefs.available: "5Gi"
+
+imageMaximumGCAge: 336h
