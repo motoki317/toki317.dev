@@ -25,9 +25,18 @@ jobs:
             test_ "https://storage.googleapis.com/storage/v1/b/$b/iam/testPermissions?${q#&}"
           done
           echo "--- roles"
-          for r in viewer editor browser iam.workloadIdentityPoolViewer storage.bucketViewer storage.objectUser storage.objectViewer storage.admin; do
-            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -xE 'resourcemanager.projects.[gs]etIamPolicy|iam.workloadIdentityPool(s|Providers).(get|update)|storage.(buckets|objects).(get|list|getIamPolicy|setIamPolicy|create|delete|update)' | tr '\n' ' ')"
+          for r in viewer editor browser iam.workloadIdentityPoolViewer; do
+            echo "$r: $(gcloud iam roles describe roles/$r --format='value(includedPermissions)' | tr ';' '\n' | grep -E 'workloadIdentityPool(s|Providers).(get|list|update)$' | tr '\n' ' ')"
           done
-          echo "--- bindings"
-          gcloud projects get-iam-policy hobby-256508 --flatten='bindings[].members' --filter='bindings.members:principal*' --format='value(bindings.role,bindings.members)'
-          gcloud storage buckets get-iam-policy gs://toki317-dev-tfstate --format='value(bindings.role)'
+          echo "--- sub"
+          curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value | split(".")[1] | gsub("-";"+") | gsub("_";"/") | . + "==="[0:((4 - length % 4) % 4)] | @base64d | fromjson | .sub'
+          echo "--- compute"
+          for k in instances disks snapshots images addresses forwarding-rules firewall-rules routers machine-images instance-templates resource-policies; do
+            echo "## $k"
+            gcloud compute $k list --format='json' 2>&1 | jq -c '.[] | {name, zone: (.zone // .region // "" | split("/") | last), sizeGb, diskSizeGb, storageBytes, type: (.type // "" | split("/") | last), status, users, created: .creationTimestamp}' || true
+          done
+          echo "--- services"
+          gcloud services list --enabled --format='value(config.name)' | tr '\n' ' '
+          echo "--- buckets"
+          gcloud storage buckets list --format='value(name,location,creation_time)'
+          echo "--- end"
